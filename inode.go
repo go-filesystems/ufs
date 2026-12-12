@@ -25,17 +25,22 @@ const (
 // Inode field offsets within the 256-byte ufs2_dinode. Mirrored
 // from sys/ufs/ufs/dinode.h.
 const (
-	inoOffMode      = 0
-	inoOffNlink     = 2
-	inoOffUID       = 4
-	inoOffGID       = 8
-	inoOffBlksize   = 12
-	inoOffSize      = 16
-	inoOffBlocks    = 24
-	inoOffAtime     = 32
-	inoOffMtime     = 40
-	inoOffCtime     = 48
-	inoOffBirth     = 56
+	inoOffMode    = 0
+	inoOffNlink   = 2
+	inoOffUID     = 4
+	inoOffGID     = 8
+	inoOffBlksize = 12
+	inoOffSize    = 16
+	inoOffBlocks  = 24
+	inoOffAtime   = 32
+	inoOffMtime   = 40
+	inoOffCtime   = 48
+	inoOffBirth   = 56
+	// di_mtimensec, di_atimensec, di_ctimensec, di_birthnsec (int32 each).
+	inoOffMtimensec = 64
+	inoOffAtimensec = 68
+	inoOffCtimensec = 72
+	inoOffBirthnsec = 76
 	inoOffGen       = 80
 	inoOffFlags     = 88
 	inoOffExtsize   = 92

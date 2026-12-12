@@ -67,19 +67,35 @@ func newInode(mode uint16) *Inode {
 	// canonical bytes; the decoded Inode struct doesn't model
 	// timestamps so we splat them directly into Raw here.
 	now := time.Now()
-	stampTime(in.Raw[inoOffAtime:], now)
-	stampTime(in.Raw[inoOffMtime:], now)
-	stampTime(in.Raw[inoOffCtime:], now)
-	stampTime(in.Raw[inoOffBirth:], now)
+	stampTime(in.Raw[:], inoOffAtime, now)
+	stampTime(in.Raw[:], inoOffMtime, now)
+	stampTime(in.Raw[:], inoOffCtime, now)
+	stampTime(in.Raw[:], inoOffBirth, now)
 	return in
 }
 
-// stampTime writes a ufs_time_t (int64 sec + int32 nsec) at the front
-// of `slot`. Slot length is assumed >= 12.
-func stampTime(slot []byte, t time.Time) {
+// stampTime writes the seconds field at secOff of the 256-byte ufs2_dinode
+// `raw` and the matching nanoseconds field. struct ufs2_dinode keeps the four
+// int64 seconds fields contiguous (atime, mtime, ctime, birthtime at 32..56)
+// and the four int32 nsec fields after them in the order mtimensec (64),
+// atimensec (68), ctimensec (72), birthnsec (76) — see sys/ufs/ufs/dinode.h.
+func stampTime(raw []byte, secOff int, t time.Time) {
+	var nsecOff int
+	switch secOff {
+	case inoOffAtime:
+		nsecOff = inoOffAtimensec
+	case inoOffMtime:
+		nsecOff = inoOffMtimensec
+	case inoOffCtime:
+		nsecOff = inoOffCtimensec
+	case inoOffBirth:
+		nsecOff = inoOffBirthnsec
+	default:
+		panic("ufs: stampTime: not a timestamp offset")
+	}
 	le := binary.LittleEndian
-	le.PutUint64(slot[0:], uint64(t.Unix()))
-	le.PutUint32(slot[8:], uint32(t.Nanosecond()))
+	le.PutUint64(raw[secOff:], uint64(t.Unix()))
+	le.PutUint32(raw[nsecOff:], uint32(t.Nanosecond()))
 }
 
 // writeFileData writes `data` into the file inode `in`, allocating
@@ -335,6 +351,9 @@ func (fs *FS) dirAppendEntry(dirIno uint64, dir *Inode, name string, ino uint64,
 		if reclen < direntHeaderSize {
 			return fmt.Errorf("ufs: corrupt dirent at off %d", cur)
 		}
+		if reclen%4 != 0 || cur+reclen > len(body) {
+			return fmt.Errorf("%w: dirent at off %d (reclen %d)", ErrCorrupt, cur, reclen)
+		}
 		var minHere int
 		if ino0 == 0 {
 			minHere = 0
@@ -393,6 +412,10 @@ func (fs *FS) dirRemoveEntry(dirIno uint64, dir *Inode, name string) (uint64, ui
 	le := binary.LittleEndian
 	for blkStart := 0; blkStart < len(body); blkStart += bsize {
 		blkEnd := blkStart + bsize
+		if blkEnd > len(body) {
+			// directory size is not a whole number of blocks
+			return 0, 0, fmt.Errorf("%w: directory size %d is not a multiple of the block size", ErrCorrupt, len(body))
+		}
 		prevOff := -1
 		cur := blkStart
 		for cur+direntHeaderSize <= blkEnd {
@@ -401,7 +424,13 @@ func (fs *FS) dirRemoveEntry(dirIno uint64, dir *Inode, name string) (uint64, ui
 			if reclen < direntHeaderSize {
 				return 0, 0, fmt.Errorf("ufs: corrupt dirent in remove")
 			}
+			if reclen%4 != 0 || cur+reclen > blkEnd {
+				return 0, 0, fmt.Errorf("%w: dirent in remove (reclen %d)", ErrCorrupt, reclen)
+			}
 			namlen := int(body[cur+7])
+			if direntHeaderSize+namlen > reclen {
+				return 0, 0, fmt.Errorf("%w: dirent in remove (namlen %d > reclen %d)", ErrCorrupt, namlen, reclen)
+			}
 			entryName := string(body[cur+direntHeaderSize : cur+direntHeaderSize+namlen])
 			if ino != 0 && entryName == name {
 				dtype := body[cur+6]

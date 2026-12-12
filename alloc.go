@@ -77,9 +77,42 @@ func loadAllocator(fs *FS) (*allocator, error) {
 		if _, err := fs.rs.ReadAt(buf, off); err != nil {
 			return nil, fmt.Errorf("ufs: read cg %d at %d: %w", i, off, err)
 		}
+		if err := a.checkCg(i, buf); err != nil {
+			return nil, err
+		}
 		a.cg = append(a.cg, buf)
 	}
 	return a, nil
+}
+
+// checkCg validates the cylinder-group header fields the writer trusts: the
+// magic, and that the inode-used and free-fragment bitmaps lie inside the
+// header block. Everything after this check can slice them without bounds
+// panics.
+func (a *allocator) checkCg(i uint32, buf []byte) error {
+	sb := a.fs.sb
+	le := binary.LittleEndian
+	if le.Uint32(buf[cgOffMagic:]) != CgMagic {
+		return fmt.Errorf("%w: cg %d bad magic 0x%x", ErrCorrupt, i, le.Uint32(buf[cgOffMagic:]))
+	}
+	if sb.Dblkno < 0 || uint64(sb.Dblkno) >= uint64(sb.Fpg) {
+		return fmt.Errorf("%w: dblkno %d outside [0,fpg=%d)", ErrCorrupt, sb.Dblkno, sb.Fpg)
+	}
+	for _, f := range []struct {
+		name  string
+		off   int
+		nbits uint64
+	}{
+		{"cg_iusedoff", cgOffIusedoff, uint64(sb.Ipg)},
+		{"cg_freeoff", cgOffFreeoff, uint64(sb.Fpg)},
+	} {
+		off := uint64(le.Uint32(buf[f.off:]))
+		if end := off + (f.nbits+7)/8; end > uint64(len(buf)) {
+			return fmt.Errorf("%w: cg %d %s=%d (+%d bytes) beyond header block of %d",
+				ErrCorrupt, i, f.name, off, (f.nbits+7)/8, len(buf))
+		}
+	}
+	return nil
 }
 
 // flushCg writes cylinder group cg's header back to its on-disk slot.
@@ -155,6 +188,9 @@ func (a *allocator) allocInode(isDir bool) (uint64, error) {
 // freeInode clears the bit for `ino` and bumps cs_nifree (and decrements
 // cs_ndir if isDir).
 func (a *allocator) freeInode(ino uint64, isDir bool) error {
+	if a.fs.sb.Ipg == 0 || ino/uint64(a.fs.sb.Ipg) >= uint64(len(a.cg)) {
+		return fmt.Errorf("%w: inode %d outside the filesystem", ErrCorrupt, ino)
+	}
 	cg := uint32(ino / uint64(a.fs.sb.Ipg))
 	idx := uint32(ino % uint64(a.fs.sb.Ipg))
 	bm := a.inodeBitmap(cg)
@@ -229,9 +265,21 @@ func (a *allocator) freeBlock(frag uint64, nFrags int) error {
 		return nil
 	}
 	fpg := uint64(a.fs.sb.Fpg)
+	if fpg == 0 || nFrags <= 0 || nFrags > int(a.fs.sb.Frag) {
+		return fmt.Errorf("%w: freeBlock frag=%d n=%d", ErrCorrupt, frag, nFrags)
+	}
+	if frag/fpg >= uint64(len(a.cg)) {
+		return fmt.Errorf("%w: block pointer %d outside the filesystem", ErrCorrupt, frag)
+	}
 	cg := uint32(frag / fpg)
 	idx := int(frag % fpg)
+	if idx < int(a.fs.sb.Dblkno) || idx+nFrags > int(fpg) {
+		return fmt.Errorf("%w: block pointer %d outside the data area of cg %d", ErrCorrupt, frag, cg)
+	}
 	bm := a.blockBitmap(cg)
+	if !rangeAllSet(bm, idx, nFrags) {
+		return fmt.Errorf("%w: block pointer %d is not allocated", ErrCorrupt, frag)
+	}
 	rangeSet(bm, idx, nFrags, false)
 	le := binary.LittleEndian
 	if nFrags == int(a.fs.sb.Frag) {
@@ -251,6 +299,16 @@ func (a *allocator) freeBlock(frag uint64, nFrags int) error {
 func rangeFree(bm []byte, start, n int) bool {
 	for i := start; i < start+n; i++ {
 		if bm[i/8]&(1<<(i%8)) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// rangeAllSet reports whether every bit of [start, start+n) in bm is set.
+func rangeAllSet(bm []byte, start, n int) bool {
+	for i := start; i < start+n; i++ {
+		if bm[i/8]&(1<<(i%8)) == 0 {
 			return false
 		}
 	}

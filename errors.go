@@ -25,6 +25,15 @@ var (
 	// construction; writes will land in a later sprint.
 	ErrReadOnly = errors.New("ufs: filesystem is read-only")
 
+	// ErrUFS1ReadOnly is returned by OpenRW for a UFS1 image: the write path
+	// emits UFS2 256-byte dinodes, so UFS1 (128-byte dinodes) is read-only.
+	// It wraps ErrReadOnly.
+	ErrUFS1ReadOnly = fmt.Errorf("ufs: UFS1 images are read-only (writes target UFS2): %w", ErrReadOnly)
+
+	// ErrCorrupt is returned by the writer when on-disk metadata (cylinder
+	// group header, block pointer) is inconsistent with the superblock.
+	ErrCorrupt = errors.New("ufs: corrupt filesystem metadata")
+
 	// ErrNotFound is returned when a path component cannot be located
 	// in its parent directory.
 	ErrNotFound = fmt.Errorf("ufs: path not found: %w", iofs.ErrNotExist)
