@@ -247,6 +247,33 @@ func TestHostileDirentVariantsRefused(t *testing.T) {
 	}
 }
 
+// A directory whose size is not a whole number of blocks, with a record
+// length reaching past the data read, is refused rather than sliced out of range.
+func TestDirRemoveShortDirectoryRefused(t *testing.T) {
+	mi, size := auditFixImage(t)
+	fs, err := OpenRW(mi, mi, int64(size))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, root, err := resolve(fs.rs, fs.sb, "/", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := *root
+	short.Size = 100
+	binary.LittleEndian.PutUint16(mi.buf[fs.sb.FragOffset(root.Direct[0]):][4:], 512)
+	err, p := auditNoPanic(func() error {
+		_, _, e := fs.dirRemoveEntry(2, &short, "zz-absent")
+		return e
+	})
+	if p != "" {
+		t.Fatalf("panicked: %s", p)
+	}
+	if !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("err = %v, want ErrCorrupt", err)
+	}
+}
+
 // Direct calls to the allocator with out-of-range arguments are refused.
 func TestAllocatorRefusesOutOfRangeArguments(t *testing.T) {
 	mi, size := auditFixImage(t)

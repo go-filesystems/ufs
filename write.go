@@ -412,6 +412,10 @@ func (fs *FS) dirRemoveEntry(dirIno uint64, dir *Inode, name string) (uint64, ui
 	le := binary.LittleEndian
 	for blkStart := 0; blkStart < len(body); blkStart += bsize {
 		blkEnd := blkStart + bsize
+		if blkEnd > len(body) {
+			// directory size is not a whole number of blocks
+			return 0, 0, fmt.Errorf("%w: directory size %d is not a multiple of the block size", ErrCorrupt, len(body))
+		}
 		prevOff := -1
 		cur := blkStart
 		for cur+direntHeaderSize <= blkEnd {
