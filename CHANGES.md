@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Fix (2026-12-11 audit): Chmod/Chown/Chtimes and new inodes wrote the
+  nanoseconds at the wrong offset, overwriting the next time field (birthtime
+  after ctime...). The four `*nsec` fields now go to their own `ufs2_dinode`
+  offsets (64, 68, 72, 76).
+- Fix: `OpenRW` refuses UFS1 images (`ErrUFS1ReadOnly`) instead of writing
+  256-byte UFS2 dinodes into 128-byte slots.
+- Security: `OpenRW` validates each cylinder group (magic, bitmap offsets,
+  `Dblkno`); `freeBlock` / `freeInode` refuse out-of-range or unallocated
+  pointers with `ErrCorrupt`; directory edits bound `reclen`/`namlen`. These
+  paths panicked on hostile images.
+
 - `FS.OpenFile` (filesystem.Opener): positional reads of a regular file, one
   range at a time, through `ReadFileBody`. A server that serves NFS READ or SFTP
   reads no longer has to load the whole file for each request (go-filesystems/nfs

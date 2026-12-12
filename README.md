@@ -58,7 +58,11 @@ formats a fresh UFS2 image into an empty backing store.
 Constructors:
 
 - `Open(rs, size)` — read-only handle.
-- `OpenRW(rs, wa, size)` — read + write on an existing image.
+- `OpenRW(rs, wa, size)` — read + write on an existing UFS2 image. A UFS1
+  image is refused with `ErrUFS1ReadOnly` (wraps `ErrReadOnly`); open it with
+  `Open`. A cylinder group with a bad magic or bitmap offsets outside its header
+  block is refused with `ErrCorrupt`, as is freeing a block pointer outside the
+  data area or not marked allocated.
 - `Mkfs(rw, sizeBytes)` — fresh format with sprint-2C-A-compatible
   defaults (4 KiB block/fragment, one inode per 4 KiB); returns an
   `*FS` already open for read+write.

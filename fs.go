@@ -167,6 +167,9 @@ func OpenRW(rs io.ReaderAt, wa io.WriterAt, size int64) (*FS, error) {
 	if err != nil {
 		return nil, err
 	}
+	if sb.IsUFS1 {
+		return nil, ErrUFS1ReadOnly
+	}
 	fs := &FS{rs: rs, wa: wa, size: size, sb: sb}
 	if c, ok := rs.(io.Closer); ok {
 		fs.closer = c

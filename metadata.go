@@ -27,7 +27,7 @@ func (fs *FS) updateInode(path string, edit func(in *Inode)) error {
 		return err
 	}
 	edit(in)
-	stampTime(in.Raw[inoOffCtime:], time.Now())
+	stampTime(in.Raw[:], inoOffCtime, time.Now())
 	return fs.writeInode(ino, in)
 }
 
@@ -62,7 +62,7 @@ func (fs *FS) Chown(path string, uid, gid uint32) error {
 // POSIX; birth time is left untouched.
 func (fs *FS) Chtimes(path string, atime, mtime time.Time) error {
 	return fs.updateInode(path, func(in *Inode) {
-		stampTime(in.Raw[inoOffAtime:], atime)
-		stampTime(in.Raw[inoOffMtime:], mtime)
+		stampTime(in.Raw[:], inoOffAtime, atime)
+		stampTime(in.Raw[:], inoOffMtime, mtime)
 	})
 }
