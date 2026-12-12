@@ -237,10 +237,52 @@ func TestHostileDirentVariantsRefused(t *testing.T) {
 				if p != "" {
 					t.Fatalf("panicked: %s", p)
 				}
-				if err == nil {
-					t.Fatal("hostile dirent accepted")
+				// The append path is also guarded by ParseDirents upstream,
+				// which has its own error; the remove path reads raw.
+				if err == nil || (op == "remove" && !errors.Is(err, ErrCorrupt)) {
+					t.Fatalf("err = %v, want a refusal (ErrCorrupt on remove)", err)
 				}
 			})
+		}
+	}
+}
+
+// Direct calls to the allocator with out-of-range arguments are refused.
+func TestAllocatorRefusesOutOfRangeArguments(t *testing.T) {
+	mi, size := auditFixImage(t)
+	fs, err := OpenRW(mi, mi, int64(size))
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := uint64(fs.sb.Fpg) - uint64(fs.sb.Frag)
+	for name, f := range map[string]func() error{
+		"freeInode-past-last-cg": func() error { return fs.alloc.freeInode(uint64(fs.sb.Ipg)*uint64(len(fs.alloc.cg))+1, false) },
+		"freeBlock-zero-frags":   func() error { return fs.alloc.freeBlock(good, 0) },
+		"freeBlock-negative":     func() error { return fs.alloc.freeBlock(good, -1) },
+		"freeBlock-too-many":     func() error { return fs.alloc.freeBlock(good, int(fs.sb.Frag)+1) },
+	} {
+		err, p := auditNoPanic(f)
+		if p != "" {
+			t.Errorf("%s: panicked: %s", name, p)
+		}
+		if !errors.Is(err, ErrCorrupt) {
+			t.Errorf("%s: err = %v, want ErrCorrupt", name, err)
+		}
+	}
+}
+
+// A superblock whose Dblkno lies outside the cylinder group is refused when
+// the allocator loads.
+func TestLoadAllocatorRefusesBadDblkno(t *testing.T) {
+	for _, d := range []int32{-1, 1 << 30} {
+		mi, size := auditFixImage(t)
+		fs, err := OpenRW(mi, mi, int64(size))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fs.sb.Dblkno = d
+		if _, err := loadAllocator(fs); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("Dblkno=%d: err = %v, want ErrCorrupt", d, err)
 		}
 	}
 }

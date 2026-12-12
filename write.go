@@ -359,9 +359,6 @@ func (fs *FS) dirAppendEntry(dirIno uint64, dir *Inode, name string, ino uint64,
 			minHere = 0
 		} else {
 			namlen := int(body[cur+7])
-			if direntHeaderSize+namlen > reclen {
-				return fmt.Errorf("%w: dirent at off %d (namlen %d > reclen %d)", ErrCorrupt, cur, namlen, reclen)
-			}
 			minHere = DirentReclen(namlen)
 		}
 		slack := reclen - minHere
