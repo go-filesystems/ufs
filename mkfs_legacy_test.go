@@ -9,12 +9,6 @@ import (
 	"testing"
 )
 
-// memImg is a minimal ReaderAt/WriterAt over a byte slice.
-type memImg []byte
-
-func (m memImg) ReadAt(p []byte, off int64) (int, error)  { return copy(p, m[off:]), nil }
-func (m memImg) WriteAt(p []byte, off int64) (int, error) { return copy(m[off:], p), nil }
-
 // TestMkfs_LegacyFields asserts the raw struct fs mask/shift fields that
 // OpenBSD's boot libsa reads through blkoff()/fragroundup() (fs.h offsets
 // 72, 76, 96, 1336, 1344) and that alternate superblocks match the primary
@@ -108,16 +102,38 @@ func TestWriteSuperblock_AlternateWriteError(t *testing.T) {
 // TestMkfs_LastAlternateOddSizes uses sizes that are not a multiple of the
 // cylinder-group size: the last group is either dropped (too short for its
 // metadata, as newfs does) or kept, and in both cases the LAST alternate
-// superblock must exist and match the primary. memImg panics on any write
-// past the end of the image.
+// superblock must exist and match the primary. memImg fails any write
+// that does not fit in the image. The edge of the drop condition,
+// (dblkno+frag)*fsize, is computed from the geometry: one fragment below it
+// the group is dropped, at it the group is kept.
 func TestMkfs_LastAlternateOddSizes(t *testing.T) {
 	const mib = 1 << 20
-	sizes := []int64{40*mib + 4096, 40*mib + 64*1024, 40*mib + 300*1024, 40*mib + 700*1024, 40*mib + 1023*1024}
+	const base = 40 * mib
+	probe, err := Mkfs(make(memImg, base), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsize := int64(probe.sb.Fsize)
+	cgSize := int64(probe.sb.Fpg) * fsize
+	edge := int64(probe.sb.Dblkno+probe.sb.Frag) * fsize
+	if base%cgSize != 0 {
+		t.Fatalf("base %d is not a multiple of the group size %d", base, cgSize)
+	}
+	wantNcg := map[int64]uint32{}
+	sizes := []int64{base + 4096, base + 64*1024, base + 300*1024, base + 700*1024, base + 1023*1024}
+	for _, rem := range []int64{edge - fsize, edge} {
+		sizes = append(sizes, base+rem)
+		wantNcg[base+rem] = uint32(base/cgSize) + 1
+	}
+	wantNcg[base+edge-fsize]--
 	for _, size := range sizes {
 		img := make(memImg, size)
 		fs, err := Mkfs(img, size)
 		if err != nil {
 			t.Fatalf("size %d: %v", size, err)
+		}
+		if want, ok := wantNcg[size]; ok && fs.sb.Ncg != want {
+			t.Errorf("size %d: ncg = %d, want %d (edge %d)", size, fs.sb.Ncg, want, edge)
 		}
 		last := fs.sb.CgBase(fs.sb.Ncg-1) + int64(fs.sb.Sblkno)*int64(fs.sb.Fsize)
 		if last+SblockSize > size {
