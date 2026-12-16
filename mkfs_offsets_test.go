@@ -5,13 +5,28 @@ package ufs
 
 import (
 	"encoding/binary"
+	"fmt"
 	"testing"
 )
 
+// memImg is a minimal ReaderAt/WriterAt over a byte slice. A read or write
+// that starts or ends outside the image is an error, never a silent
+// truncation.
 type memImg []byte
 
-func (m memImg) ReadAt(p []byte, off int64) (int, error)  { return copy(p, m[off:]), nil }
-func (m memImg) WriteAt(p []byte, off int64) (int, error) { return copy(m[off:], p), nil }
+func (m memImg) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 || off+int64(len(p)) > int64(len(m)) {
+		return 0, fmt.Errorf("memImg: read [%d,%d) outside image of %d bytes", off, off+int64(len(p)), len(m))
+	}
+	return copy(p, m[off:]), nil
+}
+
+func (m memImg) WriteAt(p []byte, off int64) (int, error) {
+	if off < 0 || off+int64(len(p)) > int64(len(m)) {
+		return 0, fmt.Errorf("memImg: write [%d,%d) outside image of %d bytes", off, off+int64(len(p)), len(m))
+	}
+	return copy(m[off:], p), nil
+}
 
 // TestMkfs_CleanAndCstotalOffsets pins fs_clean (byte 209) and the int64
 // fs_cstotal counters (1008, 1016, 1024, 1032) of struct fs, as laid out

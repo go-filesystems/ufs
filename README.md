@@ -72,6 +72,12 @@ Constructors:
   `newfs(8)`) to store files beyond the default single-indirect reach —
   32 KiB extends single-indirect to 16 MiB and engages double-indirect
   up to 8 GiB.
+- Both write the legacy `struct fs` fields `fs_bmask`, `fs_fmask`,
+  `fs_fragshift`, `fs_qbmask`, `fs_qfmask` (as OpenBSD `newfs` does; its
+  boot loader reads them directly) and alternate superblocks in every
+  cylinder group after the first, so `fsck_ffs` can compare the primary
+  with the last alternate. As `newfs` does, a trailing cylinder group too
+  short to hold its own metadata is dropped (its space stays unused).
 
 Operations are flushed coherently — each individual call leaves the
 on-disk image in a well-formed state (superblock + per-cg counters
