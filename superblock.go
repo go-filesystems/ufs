@@ -78,7 +78,7 @@ const (
 	offInopb         = 120
 	offIpg           = 184
 	offFpg           = 188
-	offFlags         = 1312
+	offFlags         = 1308 // fs_flags; 1312 is fs_fscktime (OpenBSD fs.h)
 	offMaxsymlinklen = 1320
 	offOldInodefmt   = 1324
 	offMaxfilesize   = 1328
