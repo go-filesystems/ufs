@@ -5,6 +5,7 @@ package ufs
 
 import (
 	"encoding/binary"
+	"errors"
 	"testing"
 )
 
@@ -71,5 +72,35 @@ func TestMkfs_LegacyFields(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type failAt struct {
+	memImg
+	off int64
+}
+
+func (f failAt) WriteAt(p []byte, off int64) (int, error) {
+	if off == f.off {
+		return 0, errInjected
+	}
+	return f.memImg.WriteAt(p, off)
+}
+
+var errInjected = errors.New("injected write failure")
+
+// TestWriteSuperblock_AlternateWriteError checks a failing alternate
+// write is reported rather than swallowed.
+func TestWriteSuperblock_AlternateWriteError(t *testing.T) {
+	size := int64(40 << 20)
+	img := make(memImg, size)
+	fs, err := Mkfs(img, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alt := fs.sb.CgBase(1) + int64(fs.sb.Sblkno)*int64(fs.sb.Fsize)
+	fs.wa = failAt{img, alt}
+	if err := fs.writeSuperblock(); !errors.Is(err, errInjected) {
+		t.Fatalf("writeSuperblock = %v, want injected error", err)
 	}
 }
