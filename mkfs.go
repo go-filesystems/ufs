@@ -33,9 +33,9 @@ const (
 	sbOffDsize              = 1084
 	sbOffNcg                = 44
 	sbOffSpareCon32         = 1284
-	sbOffFmod               = 1300
-	sbOffClean              = 1304
-	sbOffRonly              = 1308
+	sbOffFmod               = 208  // int8; fs_fmod, fs_clean, fs_ronly follow fs_ffs1_cstotal (OpenBSD and FreeBSD fs.h)
+	sbOffClean              = 209  // int8 fs_clean
+	sbOffRonly              = 210  // int8
 	sbOffOldFlags           = 1312 // alias of offFlags
 	sbOffFsmnt              = 472
 	sbOffVolname            = 980
@@ -46,13 +46,13 @@ const (
 	sbOffSize64             = 1056
 	sbOffDsize64            = 1064
 	sbOffCsaddr             = 1072
-	sbOffCstotalNdir        = 1192
-	sbOffCstotalNbfree      = 1196
-	sbOffCstotalNifree      = 1200
-	sbOffCstotalNffree      = 1204
-	sbOffCstotalNumclusters = 1208
-	sbOffCgrotor            = 132 // alias; cg rotation hint
-	sbOffCpc                = 156 // cylinders per cycle (vestigial)
+	sbOffCstotalNdir        = 1008 // struct csum_total fs_cstotal: five/four int64 counters
+	sbOffCstotalNbfree      = 1016
+	sbOffCstotalNifree      = 1024
+	sbOffCstotalNffree      = 1032
+	sbOffCstotalNumclusters = 1040 // FreeBSD only (OpenBSD: spare)
+	sbOffCgrotor            = 132  // alias; cg rotation hint
+	sbOffCpc                = 156  // cylinders per cycle (vestigial)
 	sbOffOldCgmask          = 124
 	sbOffOldNcyl            = 64
 	sbOffOldCpg             = 68
@@ -433,10 +433,10 @@ func (fs *FS) refreshSummary() error {
 	if _, err := fs.rs.ReadAt(sbuf[:], SblockUFS2); err != nil {
 		return fmt.Errorf("ufs: read sb for summary: %w", err)
 	}
-	le.PutUint32(sbuf[sbOffCstotalNdir:], ndir)
-	le.PutUint32(sbuf[sbOffCstotalNbfree:], nbfree)
-	le.PutUint32(sbuf[sbOffCstotalNifree:], nifree)
-	le.PutUint32(sbuf[sbOffCstotalNffree:], nffree)
+	le.PutUint64(sbuf[sbOffCstotalNdir:], uint64(ndir))
+	le.PutUint64(sbuf[sbOffCstotalNbfree:], uint64(nbfree))
+	le.PutUint64(sbuf[sbOffCstotalNifree:], uint64(nifree))
+	le.PutUint64(sbuf[sbOffCstotalNffree:], uint64(nffree))
 	if _, err := fs.wa.WriteAt(sbuf[:], SblockUFS2); err != nil {
 		return fmt.Errorf("ufs: write sb summary: %w", err)
 	}
