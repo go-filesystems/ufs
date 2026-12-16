@@ -1,0 +1,75 @@
+// Copyright (c) 2026, go-filesystems
+// SPDX-License-Identifier: BSD-3-Clause
+
+package ufs
+
+import (
+	"encoding/binary"
+	"testing"
+)
+
+// memImg is a minimal ReaderAt/WriterAt over a byte slice.
+type memImg []byte
+
+func (m memImg) ReadAt(p []byte, off int64) (int, error)  { return copy(p, m[off:]), nil }
+func (m memImg) WriteAt(p []byte, off int64) (int, error) { return copy(m[off:], p), nil }
+
+// TestMkfs_LegacyFields asserts the raw struct fs mask/shift fields that
+// OpenBSD's boot libsa reads through blkoff()/fragroundup() (fs.h offsets
+// 72, 76, 96, 1336, 1344) and that alternate superblocks match the primary
+// on the fields fsck_ffs cmpsb() compares.
+func TestMkfs_LegacyFields(t *testing.T) {
+	cases := []struct {
+		name string
+		opts MkfsOptions
+	}{
+		{"4k-4k", MkfsOptions{BlockSize: 4096, FragmentSize: 4096}},
+		{"32k-4k", MkfsOptions{BlockSize: 32768, FragmentSize: 4096}},
+		{"16k-2k", MkfsOptions{BlockSize: 16384, FragmentSize: 2048}},
+	}
+	le := binary.LittleEndian
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			size := int64(40 << 20)
+			img := make(memImg, size)
+			fs, err := MkfsWith(img, size, c.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bsize, fsize := uint32(c.opts.BlockSize), uint32(c.opts.FragmentSize)
+			frag := bsize / fsize
+			shift := uint32(0)
+			for f := frag; f > 1; f >>= 1 {
+				shift++
+			}
+			sb := img[SblockUFS2 : SblockUFS2+SblockSize]
+			if got, want := le.Uint32(sb[72:]), ^(bsize - 1); got != want {
+				t.Errorf("fs_bmask = %#x, want %#x", got, want)
+			}
+			if got, want := le.Uint32(sb[76:]), ^(fsize - 1); got != want {
+				t.Errorf("fs_fmask = %#x, want %#x", got, want)
+			}
+			if got := le.Uint32(sb[96:]); got != shift {
+				t.Errorf("fs_fragshift = %d, want %d", got, shift)
+			}
+			if got, want := le.Uint64(sb[1336:]), uint64(bsize-1); got != want {
+				t.Errorf("fs_qbmask = %#x, want %#x", got, want)
+			}
+			if got, want := le.Uint64(sb[1344:]), uint64(fsize-1); got != want {
+				t.Errorf("fs_qfmask = %#x, want %#x", got, want)
+			}
+			if fs.sb.Ncg < 2 {
+				t.Fatalf("need >= 2 cgs, got %d", fs.sb.Ncg)
+			}
+			// Last alternate must agree with the primary (cmpsb fields
+			// are everything but time/size/summary counters).
+			last := fs.sb.CgBase(fs.sb.Ncg-1) + int64(fs.sb.Sblkno)*int64(fs.sb.Fsize)
+			alt := img[last : last+SblockSize]
+			for _, r := range [][2]int{{8, 24}, {44, 60}, {72, 80}, {80, 88}, {96, 108}, {116, 124}, {184, 192}, {1372, 1376}} {
+				if string(alt[r[0]:r[1]]) != string(sb[r[0]:r[1]]) {
+					t.Errorf("alternate sb differs from primary in bytes [%d,%d)", r[0], r[1])
+				}
+			}
+		})
+	}
+}

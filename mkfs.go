@@ -54,6 +54,11 @@ const (
 	sbOffCgrotor            = 132  // alias; cg rotation hint
 	sbOffCpc                = 156  // cylinders per cycle (vestigial)
 	sbOffOldCgmask          = 124
+	sbOffBmask              = 72   // int32 fs_bmask  = ~(bsize-1)
+	sbOffFmask              = 76   // int32 fs_fmask  = ~(fsize-1)
+	sbOffFragshift          = 96   // int32 fs_fragshift = log2(frag)
+	sbOffQbmask             = 1336 // int64 fs_qbmask = ~fs_bmask
+	sbOffQfmask             = 1344 // int64 fs_qfmask = ~fs_fmask
 	sbOffOldNcyl            = 64
 	sbOffOldCpg             = 68
 )
@@ -400,10 +405,30 @@ func (fs *FS) writeSuperblock() error {
 	le.PutUint32(buf[offOldInodefmt:], uint32(fs.sb.OldInodefmt))
 	le.PutUint64(buf[offMaxfilesize:], fs.sb.Maxfilesize)
 	le.PutUint32(buf[offMagic:], fs.sb.Magic)
+	// Legacy derived geometry (sys/ufs/ffs/fs.h; newfs mkfs.c). OpenBSD's
+	// boot libsa uses these directly through blkoff()/fragroundup().
+	bsize, fsize := uint32(fs.sb.Bsize), uint32(fs.sb.Fsize)
+	le.PutUint32(buf[sbOffBmask:], ^(bsize - 1))
+	le.PutUint32(buf[sbOffFmask:], ^(fsize - 1))
+	le.PutUint32(buf[sbOffFragshift:], uint32(log2(uint32(fs.sb.Frag))))
+	le.PutUint64(buf[sbOffQbmask:], uint64(bsize-1))
+	le.PutUint64(buf[sbOffQfmask:], uint64(fsize-1))
 	// fs_clean = 1 so the kernel doesn't fsck-mark us dirty.
 	buf[sbOffClean] = 1
 	if _, err := fs.wa.WriteAt(buf, SblockUFS2); err != nil {
 		return fmt.Errorf("ufs: write superblock: %w", err)
+	}
+	// Alternate superblocks at cgsblock(c) = CgBase(c) + sblkno*fsize, as
+	// newfs writes them; fsck_ffs cmpsb() compares the primary with the
+	// last one. Skip a copy that would not fit in the image.
+	for cg := uint32(1); cg < fs.sb.Ncg; cg++ {
+		off := fs.sb.CgBase(cg) + int64(fs.sb.Sblkno)*int64(fs.sb.Fsize)
+		if off+SblockSize > fs.size {
+			continue
+		}
+		if _, err := fs.wa.WriteAt(buf, off); err != nil {
+			return fmt.Errorf("ufs: write alternate superblock %d: %w", cg, err)
+		}
 	}
 	return nil
 }
