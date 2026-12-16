@@ -104,3 +104,34 @@ func TestWriteSuperblock_AlternateWriteError(t *testing.T) {
 		t.Fatalf("writeSuperblock = %v, want injected error", err)
 	}
 }
+
+// TestMkfs_LastAlternateOddSizes uses sizes that are not a multiple of the
+// cylinder-group size: the last group is either dropped (too short for its
+// metadata, as newfs does) or kept, and in both cases the LAST alternate
+// superblock must exist and match the primary. memImg panics on any write
+// past the end of the image.
+func TestMkfs_LastAlternateOddSizes(t *testing.T) {
+	const mib = 1 << 20
+	sizes := []int64{40*mib + 4096, 40*mib + 64*1024, 40*mib + 300*1024, 40*mib + 700*1024, 40*mib + 1023*1024}
+	for _, size := range sizes {
+		img := make(memImg, size)
+		fs, err := Mkfs(img, size)
+		if err != nil {
+			t.Fatalf("size %d: %v", size, err)
+		}
+		last := fs.sb.CgBase(fs.sb.Ncg-1) + int64(fs.sb.Sblkno)*int64(fs.sb.Fsize)
+		if last+SblockSize > size {
+			t.Fatalf("size %d: last alternate at %d does not fit", size, last)
+		}
+		prim := img[SblockUFS2 : SblockUFS2+SblockSize]
+		alt := img[last : last+SblockSize]
+		if binary.LittleEndian.Uint32(alt[1372:]) != MagicUFS2 {
+			t.Errorf("size %d (ncg %d): last alternate has no magic", size, fs.sb.Ncg)
+		}
+		for _, r := range [][2]int{{8, 24}, {44, 60}, {72, 80}, {80, 88}, {96, 108}, {116, 124}, {184, 192}, {1336, 1352}} {
+			if string(alt[r[0]:r[1]]) != string(prim[r[0]:r[1]]) {
+				t.Errorf("size %d: last alternate differs in [%d,%d)", size, r[0], r[1])
+			}
+		}
+	}
+}

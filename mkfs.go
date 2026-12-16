@@ -231,6 +231,13 @@ func mkfsWithLegacy(w interface {
 		return nil, fmt.Errorf("ufs: Mkfs cg metadata exceeds cg size")
 	}
 
+	// Like newfs, never keep a last cylinder group too short to hold its
+	// own metadata (superblock copy, cg header, inode table, one block):
+	// drop it. Its space stays unused at the end of the image.
+	if rem := sizeBytes % cgSize; rem != 0 && rem < int64(dblkno+frag)*int64(fsize) {
+		ncg--
+	}
+
 	sb := &Superblock{
 		Sblkno: sblkno, Cblkno: cblkno, Iblkno: iblkno, Dblkno: dblkno,
 		Ncg: ncg, Bsize: bsize, Fsize: fsize, Frag: frag,
@@ -420,12 +427,10 @@ func (fs *FS) writeSuperblock() error {
 	}
 	// Alternate superblocks at cgsblock(c) = CgBase(c) + sblkno*fsize, as
 	// newfs writes them; fsck_ffs cmpsb() compares the primary with the
-	// last one. Skip a copy that would not fit in the image.
+	// last one. Mkfs drops a last group too short to hold one, so every
+	// copy lies inside the image.
 	for cg := uint32(1); cg < fs.sb.Ncg; cg++ {
 		off := fs.sb.CgBase(cg) + int64(fs.sb.Sblkno)*int64(fs.sb.Fsize)
-		if off+SblockSize > fs.size {
-			continue
-		}
 		if _, err := fs.wa.WriteAt(buf, off); err != nil {
 			return fmt.Errorf("ufs: write alternate superblock %d: %w", cg, err)
 		}
