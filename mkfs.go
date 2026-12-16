@@ -23,44 +23,27 @@ const (
 // validation. Kept here rather than in superblock.go so the reader
 // stays focused on the fields it actually decodes.
 const (
-	sbOffNdir = 56 // overlaps Frag? No — Frag is at 56; Ndir is 1196.
-	// (Re-using offFrag for write would conflict; the offsets below
-	// are the ones the writer additionally needs.)
-	sbOffMinFree            = 1108
-	sbOffOptim              = 1116
-	sbOffCgsize             = 132
-	sbOffSize               = 1080
-	sbOffDsize              = 1084
-	sbOffNcg                = 44
-	sbOffSpareCon32         = 1284
+	//
+	// Every offset below is counted from OpenBSD sys/ufs/ffs/fs.h (struct
+	// fs on LP64, fs_magic at 1372). Constants that nothing used and that
+	// were wrong (fs_minfree, fs_optim, fs_cgsize, fs_fsmnt, fs_volname,
+	// fs_swuid, fs_cgrotor, fs_csaddr, ...) were deleted rather than kept
+	// as traps; add one back only with a test pinning it.
 	sbOffFmod               = 208  // int8; fs_fmod, fs_clean, fs_ronly follow fs_ffs1_cstotal (OpenBSD and FreeBSD fs.h)
 	sbOffClean              = 209  // int8 fs_clean
 	sbOffRonly              = 210  // int8
-	sbOffOldFlags           = 1312 // alias of offFlags
-	sbOffFsmnt              = 472
-	sbOffVolname            = 980
-	sbOffSwuid              = 1044
-	sbOffMtime              = 1052
-	sbOffPendingblocks      = 1284 // placeholder; real field is at 1316 on amd64
-	sbOffSbcrc              = 1364
-	sbOffSize64             = 1056
-	sbOffDsize64            = 1064
-	sbOffCsaddr             = 1072
+	sbOffSize               = 1080 // int64 fs_size, after fs_time at 1072
+	sbOffDsize              = 1088 // int64 fs_dsize
 	sbOffCstotalNdir        = 1008 // struct csum_total fs_cstotal: five/four int64 counters
 	sbOffCstotalNbfree      = 1016
 	sbOffCstotalNifree      = 1024
 	sbOffCstotalNffree      = 1032
 	sbOffCstotalNumclusters = 1040 // FreeBSD only (OpenBSD: spare)
-	sbOffCgrotor            = 132  // alias; cg rotation hint
-	sbOffCpc                = 156  // cylinders per cycle (vestigial)
-	sbOffOldCgmask          = 124
 	sbOffBmask              = 72   // int32 fs_bmask  = ~(bsize-1)
 	sbOffFmask              = 76   // int32 fs_fmask  = ~(fsize-1)
 	sbOffFragshift          = 96   // int32 fs_fragshift = log2(frag)
 	sbOffQbmask             = 1336 // int64 fs_qbmask = ~fs_bmask
 	sbOffQfmask             = 1344 // int64 fs_qfmask = ~fs_fmask
-	sbOffOldNcyl            = 64
-	sbOffOldCpg             = 68
 )
 
 // MkfsOptions controls the geometry of a freshly-minted UFS2
@@ -420,6 +403,15 @@ func (fs *FS) writeSuperblock() error {
 	le.PutUint32(buf[sbOffFragshift:], uint32(log2(uint32(fs.sb.Frag))))
 	le.PutUint64(buf[sbOffQbmask:], uint64(bsize-1))
 	le.PutUint64(buf[sbOffQfmask:], uint64(fsize-1))
+	// fs_size / fs_dsize in fragments: the whole image, capped to the
+	// groups that exist (a dropped trailing group is not counted), and
+	// that minus each group's metadata area.
+	fsFrags := fs.size / int64(fs.sb.Fsize)
+	if groups := int64(fs.sb.Ncg) * int64(fs.sb.Fpg); groups < fsFrags {
+		fsFrags = groups
+	}
+	le.PutUint64(buf[sbOffSize:], uint64(fsFrags))
+	le.PutUint64(buf[sbOffDsize:], uint64(fsFrags-int64(fs.sb.Ncg)*int64(fs.sb.Dblkno)))
 	// fs_clean = 1 so the kernel doesn't fsck-mark us dirty.
 	buf[sbOffClean] = 1
 	if _, err := fs.wa.WriteAt(buf, SblockUFS2); err != nil {
